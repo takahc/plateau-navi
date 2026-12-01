@@ -32,7 +32,16 @@ export async function getJSON(url, init = {}) {
   if (!r.ok) throw new Error(`${new URL(url).host} ${r.status}`);
   return r.json();
 }
-const overpass = (env, q) => getJSON(env.OVERPASS_URL, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+// 本家が混んでいるときはミラーに切り替える
+const MIRRORS = ['https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+async function overpass(env, q) {
+  let last;
+  for (const url of [env.OVERPASS_URL, ...MIRRORS]) {
+    try { return await getJSON(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }); }
+    catch (err) { last = err; }
+  }
+  throw last;
+}
 
 const modT = m => !m ? 'S' : m.includes('uturn') ? 'U' : m.includes('left') ? 'L' : m.includes('right') ? 'R' : 'S';
 function laneGlyph(ind) {
@@ -62,7 +71,7 @@ export async function buildRoute(env, from, to) {
     acc += st.distance;
   });
   const length = cum[cum.length - 1];
-  return { coords, length, duration: rt.duration, maneuvers, signals: await signalsAlong(env, coords, cum) };
+  return { coords, length, duration: rt.duration, maneuvers, ...(await signalsAlong(env, coords, cum)) };
 }
 
 // ルート沿いの信号（位置はOSMの実データ、サイクルは模擬）
@@ -74,16 +83,16 @@ async function signalsAlong(env, coords, cum) {
   try {
     const j = await overpass(env, `[out:json][timeout:20];node["highway"="traffic_signals"](${s - pad},${w - pad},${n + pad},${e + pad});out;`);
     nodes = j.elements || [];
-  } catch (err) { console.warn('overpass signals:', err.message); return []; }
+  } catch (err) { console.warn('overpass signals:', err.message); return { signals: [], signalsOk: false }; }
   const hitsOnRoute = nodes.map(nd => ({ id: nd.id, lng: nd.lon, lat: nd.lat, ...project([nd.lon, nd.lat], coords, cum) }))
-    .filter(h => h.d < 15 && h.s > 5).sort((a, b) => a.s - b.s);
+    .filter(h => h.d < 20 && h.s > 5).sort((a, b) => a.s - b.s);
   const out = [];
   for (const h of hitsOnRoute) {           // 25m以内は同じ交差点としてまとめる
     if (out.length && h.s - out[out.length - 1].s < 25) continue;
     const C = 60 + (h.id % 4) * 15, G = Math.round(C * 0.5);
     out.push({ id: h.id, lng: h.lng, lat: h.lat, s: +h.s.toFixed(1), cycle: C, green: G, yellow: 3, offset: h.id % C, timing: 'mock' });
   }
-  return out;
+  return { signals: out, signalsOk: true };
 }
 
 export async function parkingNear(env, lng, lat) {

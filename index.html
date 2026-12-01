@@ -99,7 +99,7 @@ async function route(from,to){$('troad').textContent='ルート検索中…';rou
   if(!R.man.length||R.man.at(-1).t!=='G')R.man.push({s:R.len,t:'G',name:''});
   draw();S.s=0;if(!G.on)S.v=0;S.ch=null;S.passed.clear();G.off=0;
   if(G.on&&G.fix){const pr=project(G.fix.pt,R.coords,R.cum);G.target=pr.s/sc;S.s=G.target}
-  setMsg(tileErr||`信号 ${R.sig.length}か所（位置はOSM・待ち時間は模擬）／地図をタップで目的地変更`);routing=false;
+  setMsg(tileErr||(j.signalsOk===false?'信号情報（OSM）を取得できませんでした':`信号 ${R.sig.length}か所（位置はOSM・待ち時間は模擬）`)+'／地図をタップで目的地変更');routing=false;
   loadParking(to);
  }catch(e){routing=false;$('troad').textContent='ルートを取得できませんでした';setMsg('経路検索に失敗しました：'+e.message)}}
 let PK=null;
@@ -177,7 +177,9 @@ document.addEventListener('visibilitychange',()=>{if(G.on&&document.visibilitySt
 Promise.resolve(CONFIG).then(cfg=>{CFG=cfg;H_OFF=Number(qs.get('h')||cfg.heightOffset);$('hr').value=H_OFF;$('hv').textContent=H_OFF;
  viewer.camera.setView({destination:Cesium.Cartesian3.fromDegrees(cfg.start[0],cfg.start[1]-.004,500),orientation:{heading:0,pitch:Cesium.Math.toRadians(-35)}});
  cfg.tilesets.forEach(ts=>Cesium.Cesium3DTileset.fromUrl(ts.url,{maximumScreenSpaceError:12}).then(t=>{tileset=t;scene.primitives.add(t);
-  t.style=new Cesium.Cesium3DTileStyle({color:{conditions:[["${feature['bldg:measuredHeight']} > 100","color('#35508a')"],["${feature['bldg:measuredHeight']} > 40","color('#2b4070')"],["true","color('#24324f')"]]}});applyH()})
+  const HK=['bldg:measuredHeight','measuredHeight','計測高さ','_height'],C1=Cesium.Color.fromCssColorString('#35508a'),C2=Cesium.Color.fromCssColorString('#2b4070'),C3=Cesium.Color.fromCssColorString('#24324f');
+  const colorBy=(f,r)=>{let h=NaN;try{for(const k of HK){const v=Number(f.getProperty(k));if(Number.isFinite(v)){h=v;break}}}catch(e){}return Cesium.Color.clone(h>100?C1:h>40?C2:C3,r)};
+  const st=new Cesium.Cesium3DTileStyle();st.color={evaluate:colorBy,evaluateColor:colorBy};t.style=st;applyH()})
   .catch(e=>{tileErr='PLATEAUの3D建物を読み込めませんでした（'+(e&&(e.message||e.statusCode)||'通信エラー')+'）';setMsg(tileErr)}));
  route(cfg.start,cfg.goal)}).catch(e=>setMsg('サーバーに接続できません：'+e.message));
 window.__nav={S,G,get R(){return R},viewer,onFix};
