@@ -1,0 +1,14 @@
+name = "plateau-navi"
+main = "src/worker.js"
+compatibility_date = "2026-11-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[vars]
+# 自前の OSRM / Overpass を使う場合はここを書き換える
+OSRM_URL = "https://router.project-osrm.org"
+OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+# PLATEAU の高さ（楕円体高）を地図面に合わせるため建物を下げる量(m)
+HEIGHT_OFFSET = "74"

@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PLATEAU立体ナビ</title>
+<!--
+  PLATEAU 3D都市モデル + サーバーAPI（/api/route, /api/parking）による立体ナビ試作。
+  3D建物: 国土交通省 PLATEAU / 地図: © OpenStreetMap contributors © CARTO / 経路: OSRM / 信号・駐車場の位置: OpenStreetMap
+  信号の待ち時間と駐車場の空き台数は模擬値です。
+-->
+<link href="https://cdn.jsdelivr.net/npm/cesium@1.146.0/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Noto+Sans+JP:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--panel:rgba(12,18,30,.93);--ink:#f2f6fb;--dim:#7f8aa0;--teal:#22e3b0;--blue:#3b8cff;--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0b1220;color:var(--ink);font:16px/1.4 "Noto Sans JP",system-ui,sans-serif;overflow:hidden}
+#cz{position:fixed;inset:0}
+.cesium-viewer-bottom{display:none}
+.num{font-family:"Barlow Semi Condensed",sans-serif;font-variant-numeric:tabular-nums}
+#banner{position:fixed;top:calc(10px + var(--st));left:10px;right:10px;max-width:460px;background:var(--panel);border-radius:18px;padding:12px 14px 10px}
+.turn{display:flex;align-items:center;gap:10px}.turn svg{width:52px;height:52px;flex:none}
+.dist{display:flex;align-items:baseline;gap:2px}.dist b{font-size:46px;line-height:1}.dist span{font-size:20px}
+.road{font-size:19px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#sub{font-size:14px;color:var(--teal);margin-top:4px}#sub:empty{display:none}
+#lanes{display:flex;justify-content:center;margin-top:8px;border-top:1px solid rgba(255,255,255,.08);padding-top:8px}#lanes:empty{display:none}
+#lanes div{flex:0 1 52px;display:grid;place-items:center;height:40px;border-left:1px dashed rgba(255,255,255,.22)}#lanes div:first-child{border-left:0}
+#lanes svg{width:30px;height:34px}
+#speed{position:fixed;left:12px;top:calc(170px + var(--st));width:66px;height:66px;border-radius:50%;background:var(--panel);display:grid;place-content:center;text-align:center}
+#speed b{font-size:30px;line-height:.95}#speed span{font-size:11px;color:var(--dim)}
+#bar{position:fixed;left:10px;right:10px;bottom:calc(12px + var(--sb));max-width:560px;margin:0 auto;background:var(--panel);border-radius:28px;display:flex;align-items:center;gap:4px;padding:6px}
+#eta{flex:1;text-align:center;line-height:1.25}#eta b{font-size:20px}#eta small{display:block;font-size:13px;color:#c9d3e0}
+button{appearance:none;border:0;background:none;color:var(--ink);font:700 15px/1 "Noto Sans JP",sans-serif;min-width:44px;min-height:44px;border-radius:22px;cursor:pointer}
+#tools{position:fixed;left:12px;bottom:calc(90px + var(--sb));display:flex;flex-direction:column;background:var(--panel);border-radius:24px;padding:4px}
+#msg{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + var(--sb));background:rgba(10,15,25,.88);padding:6px 14px;border-radius:14px;font-size:13px;max-width:92vw;text-align:center}
+#msg:empty{display:none}
+#sig{position:fixed;left:86px;top:calc(180px + var(--st));display:none;align-items:center;gap:6px;background:#16090b;border:2px solid #ff3d3d;color:#ff3d3d;border-radius:16px;padding:2px 10px;font-size:22px}
+#sig.on{display:flex}#sig.g{border-color:#22e3b0;color:#22e3b0;background:#07170f}#sig.y{border-color:#ffc53d;color:#ffc53d}
+#sig small{font:12px "Noto Sans JP",sans-serif;color:#c9d3e0}
+#park{position:fixed;left:70px;bottom:calc(150px + var(--sb));background:#1a5fd8;border-radius:12px;padding:8px 12px;font-size:13px;line-height:1.35;max-width:220px;display:none}
+#park.on{display:block}#park b{display:block;font-size:16px}#park em{font-style:normal;display:inline-block;margin-top:3px;background:#fff;color:#1a5fd8;border-radius:6px;padding:0 6px;font-weight:700}
+#hbox{position:fixed;right:12px;top:calc(170px + var(--st));background:var(--panel);border-radius:12px;padding:8px 10px;font-size:12px;display:none}
+#hbox.on{display:block}#hbox input{width:120px}
+</style>
+</head>
+<body>
+<div id="cz"></div>
+<header id="banner"><div class="turn"><span id="ticon"></span><div class="dist num"><b id="tdist">--</b><span id="tunit">m</span></div><div class="road" id="troad">ルート検索中…</div></div><div id="sub"></div><div id="lanes"></div></header>
+<div id="speed"><b class="num" id="kmh">0</b><span>km/h</span></div>
+<div id="sig" class="num"></div>
+<div id="park"></div>
+<div id="hbox"><label>建物の高さ補正 <span id="hv" class="num"></span> m<br><input id="hr" type="range" min="0" max="120" step="1"></label></div>
+<div id="tools"><button id="bcam">追従</button><button id="bh" title="高さ補正">⇕</button></div>
+<div id="msg">地図をタップすると、そこを目的地にして再検索します</div>
+<footer id="bar"><button id="brestart" title="最初から">↺</button><div id="eta"><b class="num" id="etamain">-</b><small id="etasub">-</small></div><button id="brate" class="num">×1</button><button id="bplay">❚❚</button></footer>
+<script src="https://cdn.jsdelivr.net/npm/cesium@1.146.0/Build/Cesium/Cesium.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const qs=new URLSearchParams(location.search);
+/* 矢印アイコン */
+const P={S:'M24 44V16',R:'M17 44V27a10 10 0 0 1 10-10h7',SR:'M20 44V12M20 30a8 8 0 0 1 8-8h5',G:'M14 44V6M14 7h22l-6 8 6 8H14',U:'M30 44V20a8 8 0 0 0-16 0v10'};
+const HD={S:'M12 20 24 5 36 20Z',R:'M31 6 44 17 31 28Z',SR:'M9 16 20 3 31 16Z M31 14 41 22 31 30Z',U:'M6 26 14 38 22 26Z'};
+function glyph(t,col){let m=false;if(t==='L'||t==='SL'){m=true;t=t==='L'?'R':'SR'}
+ const g=`<path d="${P[t]}" fill="none" stroke="${col}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>`+(HD[t]?`<path d="${HD[t]}" fill="${col}"/>`:'');
+ return `<svg viewBox="0 0 48 48">${m?`<g transform="translate(48 0) scale(-1 1)">${g}</g>`:g}</svg>`}
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const modJ={'uturn':'Uターン','sharp right':'右折（鋭角）','right':'右折','slight right':'斜め右','straight':'直進','slight left':'斜め左','left':'左折','sharp left':'左折（鋭角）'};
+/* Cesium */
+const viewer=new Cesium.Viewer('cz',{baseLayer:new Cesium.ImageryLayer(new Cesium.UrlTemplateImageryProvider({url:'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',subdomains:'abcd',maximumLevel:19,credit:'© OpenStreetMap contributors © CARTO'})),
+ baseLayerPicker:false,geocoder:false,homeButton:false,sceneModePicker:false,navigationHelpButton:false,animation:false,timeline:false,fullscreenButton:false,infoBox:false,selectionIndicator:false,terrainProvider:new Cesium.EllipsoidTerrainProvider()});
+const scene=viewer.scene;scene.globe.baseColor=Cesium.Color.fromCssColorString('#0b1220');scene.skyAtmosphere.show=false;scene.fog.enabled=true;scene.fog.density=6e-4;
+scene.backgroundColor=Cesium.Color.fromCssColorString('#0b1220');scene.skyBox.show=false;scene.sun.show=false;scene.moon.show=false;
+let CFG=null,H_OFF=74,tileset=null,tileErr='';
+function applyH(){$('hv').textContent=H_OFF;if(!tileset)return;tileset.modelMatrix=Cesium.Matrix4.fromTranslation(Cesium.Cartesian3.multiplyByScalar(Cesium.Cartesian3.normalize(tileset.boundingSphere.center,new Cesium.Cartesian3),-H_OFF,new Cesium.Cartesian3))}
+$('hr').oninput=e=>{H_OFF=+e.target.value;applyH()};$('bh').onclick=()=>$('hbox').classList.toggle('on');
+const setMsg=t=>$('msg').textContent=t;
+/* 状態 */
+let R=null;const S={s:0,v:0,t:0,rate:1,play:true,follow:true,ch:null,passed:new Set()};
+const T0=Date.now()/1000;
+function cumul(coords){const c3=coords.map(([x,y])=>Cesium.Cartesian3.fromDegrees(x,y,1.5)),d=[0];for(let i=1;i<c3.length;i++)d.push(d[i-1]+Cesium.Cartesian3.distance(c3[i-1],c3[i]));return{c3,d}}
+function posAt(s){const{c3,d}=R;let i=d.findIndex(v=>v>s);if(i<0)i=d.length-1;if(i===0)i=1;const t=Math.min(1,Math.max(0,(s-d[i-1])/((d[i]-d[i-1])||1)));
+ const p=Cesium.Cartesian3.lerp(c3[i-1],c3[i],t,new Cesium.Cartesian3());const a=Cesium.Cartographic.fromCartesian(c3[i-1]),b=Cesium.Cartographic.fromCartesian(c3[i]);
+ return{p,hd:Math.atan2((b.longitude-a.longitude)*Math.cos(a.latitude),b.latitude-a.latitude),i}}
+function phase(g,t){const u=((t+g.offset)%g.cycle+g.cycle)%g.cycle;return u<g.green?['g',g.green-u]:u<g.green+g.yellow?['y',g.green+g.yellow-u]:['r',g.cycle-u]}
+const simT=()=>T0+S.t;
+async function api(path){const r=await fetch(path);const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||r.status);return j}
+async function route(from,to){$('troad').textContent='ルート検索中…';
+ try{const j=await api(`/api/route?from=${from.join(',')}&to=${to.join(',')}`);
+  const sc=j.length/((cumul(j.coords).d.at(-1))||1);
+  R={...cumul(j.coords),len:cumul(j.coords).d.at(-1),dur:j.duration,man:j.maneuvers.map(m=>({...m,s:m.s/sc})),sig:j.signals.map(g=>({...g,s:g.s/sc,stop:g.s/sc-14}))};
+  if(!R.man.length||R.man.at(-1).t!=='G')R.man.push({s:R.len,t:'G',name:''});
+  draw();S.s=0;S.v=0;S.ch=null;S.passed.clear();
+  setMsg(tileErr||`信号 ${R.sig.length}か所（位置はOSM・待ち時間は模擬）／地図をタップで目的地変更`);
+  loadParking(to);
+ }catch(e){$('troad').textContent='ルートを取得できませんでした';setMsg('サーバーエラー：'+e.message)}}
+let PK=null;
+async function loadParking(to){PK=null;try{const list=await api(`/api/parking?lng=${to[0]}&lat=${to[1]}`);PK=list[0]||null}catch(e){PK=null}
+ $('park').innerHTML=PK?`<b>${esc(PK.name)}</b>目的地から${esc(PK.dist)}m${PK.capacity?`・${esc(PK.capacity)}台収容`:''}<br><em>${PK.free!=null?`空き ${esc(PK.free)}台（模擬）`:'空き情報なし'}</em>`:''}
+let ents=[];
+function draw(){ents.forEach(e=>viewer.entities.remove(e));ents=[];
+ ents.push(viewer.entities.add({polyline:{positions:R.c3,width:16,material:new Cesium.PolylineGlowMaterialProperty({glowPower:.25,color:Cesium.Color.fromCssColorString('#22e3b0')})}}));
+ ents.push(viewer.entities.add({polyline:{positions:new Cesium.CallbackProperty(()=>{const{p,i}=posAt(S.s);return R.c3.slice(0,i).concat([p])},false),width:16,material:Cesium.Color.fromCssColorString('#6b7588').withAlpha(.9)}}));
+ ents.push(viewer.entities.add({position:R.c3[R.c3.length-1],billboard:{image:pin('G','#3b8cff'),verticalOrigin:Cesium.VerticalOrigin.BOTTOM,disableDepthTestDistance:Number.POSITIVE_INFINITY}}));
+ R.sig.forEach(g=>ents.push(viewer.entities.add({position:Cesium.Cartesian3.fromDegrees(g.lng,g.lat,8),point:{pixelSize:12,outlineWidth:2,outlineColor:Cesium.Color.WHITE,disableDepthTestDistance:Number.POSITIVE_INFINITY,
+  color:new Cesium.CallbackProperty(()=>Cesium.Color.fromCssColorString({g:'#22e3b0',y:'#ffc53d',r:'#ff3d3d'}[phase(g,simT())[0]]),false)}})))}
+function pin(t,col){const c=document.createElement('canvas');c.width=40;c.height=52;const x=c.getContext('2d');x.fillStyle=col;x.beginPath();x.arc(20,20,18,0,Math.PI*2);x.fill();x.beginPath();x.moveTo(8,30);x.lineTo(20,52);x.lineTo(32,30);x.fill();x.fillStyle='#fff';x.font='bold 22px sans-serif';x.textAlign='center';x.fillText(t,20,28);return c}
+/* 自車 */
+viewer.entities.add({position:new Cesium.CallbackProperty(()=>R?posAt(S.s).p:Cesium.Cartesian3.fromDegrees(139.6917,35.6896,1.5),false),
+ orientation:new Cesium.CallbackProperty(()=>{if(!R)return undefined;const{p,hd}=posAt(S.s);return Cesium.Transforms.headingPitchRollQuaternion(p,new Cesium.HeadingPitchRoll(hd-Math.PI/2,0,0))},false),
+ box:{dimensions:new Cesium.Cartesian3(4.6,2,1.6),material:Cesium.Color.WHITE},
+ ellipse:{semiMajorAxis:7,semiMinorAxis:7,material:Cesium.Color.fromCssColorString('#3b8cff').withAlpha(.3),height:.5}});
+/* ループ */
+const fmtD=d=>d>=1000?[(d/1000).toFixed(1),'km']:[String(d>=100?Math.round(d/10)*10:Math.max(0,Math.round(d))),'m'];
+let last=performance.now(),lk='';
+viewer.clock.onTick.addEventListener(()=>{const now=performance.now(),dtr=Math.min(.1,(now-last)/1000),dt=dtr*S.rate;last=now;if(!R)return;
+ const mn=R.man.find(m=>m.s>S.s-3)||R.man.at(-1),dist=Math.max(0,mn.s-S.s);
+ if(S.play){S.t+=dt;const b=2.2;let va=40/3.6;if(mn.t!=='S'&&mn.t!=='G')va=Math.min(va,Math.sqrt(4.5**2+2*b*Math.max(0,dist-8)));va=Math.min(va,Math.sqrt(2*b*Math.max(0,R.len-S.s-1)));
+  for(const g of R.sig){const d=g.stop-S.s;if(d<-.5||S.passed.has(g))continue;if(d>150)break;const[ph]=phase(g,simT());
+   if(ph==='g'){g.hold=false;if(d<2)S.passed.add(g);break}
+   if(g.hold||d>S.v*S.v/(2*3.6)){g.hold=true;va=Math.min(va,Math.sqrt(2*b*Math.max(0,d)));break}S.passed.add(g);break}
+  S.v=S.v<va?Math.min(va,S.v+2*dt):Math.max(va,S.v-5*dt);S.s=Math.min(R.len,S.s+S.v*dt)}
+ const[dv,du]=fmtD(dist);$('tdist').textContent=dv;$('tunit').textContent=du;
+ $('ticon').innerHTML=glyph(mn.t,mn.t==='G'?'#3b8cff':'#22e3b0');
+ $('troad').textContent=mn.t==='G'?'目的地':(mn.name||'（名称なし）');$('sub').textContent=mn.t==='G'?'':(modJ[mn.modifier]||'');
+ const key=String(R.man.indexOf(mn));if(key!==lk){lk=key;$('lanes').innerHTML=mn.lanes&&mn.lanes.length>1?mn.lanes.map(l=>`<div>${glyph(l.t,l.ok?'#fff':'#566176')}</div>`).join(''):''}
+ $('kmh').textContent=Math.round(S.v*3.6);
+ const ns=R.sig.find(g=>g.stop>S.s-1),sg=$('sig');
+ if(ns&&ns.stop-S.s<300){const[ph,r]=phase(ns,simT());sg.className='num on '+ph;sg.innerHTML=`${String(Math.ceil(r)).padStart(2,'0')}<small>${Math.max(0,Math.round(ns.stop-S.s))}m先の信号（模擬）</small>`}else sg.className='num';
+ const rem=R.len-S.s,sec=rem/R.len*R.dur,eta=new Date(Date.now()+sec*1000);
+ $('etamain').textContent=`${Math.max(1,Math.ceil(sec/60))}分 ${fmtD(rem).join('')} · 信号${R.sig.filter(g=>g.s>S.s).length}`;
+ $('etasub').textContent=`${String(eta.getHours()).padStart(2,'0')}:${String(eta.getMinutes()).padStart(2,'0')} 到着予定`;
+ $('park').classList.toggle('on',!!PK&&rem<700);
+ if(S.follow){const{p,hd}=posAt(S.s);if(S.ch===null)S.ch=hd;let d=hd-S.ch;d=Math.atan2(Math.sin(d),Math.cos(d));S.ch+=d*Math.min(1,dtr*2.5);
+  const near=dist<150&&mn.t!=='S'&&mn.t!=='G';viewer.camera.lookAt(p,new Cesium.HeadingPitchRange(S.ch,Cesium.Math.toRadians(near?-38:-30),near?110:170))}});
+/* 操作 */
+$('bcam').onclick=e=>{S.follow=!S.follow;e.currentTarget.textContent=S.follow?'追従':'自由';if(!S.follow)viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY)};
+$('bplay').onclick=e=>{S.play=!S.play;e.currentTarget.textContent=S.play?'❚❚':'▶'};
+$('brate').onclick=e=>{S.rate=S.rate===1?2:S.rate===2?4:1;e.currentTarget.textContent='×'+S.rate};
+$('brestart').onclick=()=>{S.s=0;S.v=0;S.ch=null;S.passed.clear();R&&R.sig.forEach(g=>g.hold=false)};
+let GOAL=null;
+new Cesium.ScreenSpaceEventHandler(scene.canvas).setInputAction(ev=>{const c=viewer.camera.pickEllipsoid(ev.position);if(!c)return;const g=Cesium.Cartographic.fromCartesian(c);
+ const q=R?Cesium.Cartographic.fromCartesian(posAt(S.s).p):null,from=q?[Cesium.Math.toDegrees(q.longitude),Cesium.Math.toDegrees(q.latitude)]:CFG.start;
+ GOAL=[Cesium.Math.toDegrees(g.longitude),Cesium.Math.toDegrees(g.latitude)];route(from.map(v=>+v.toFixed(6)),GOAL.map(v=>+v.toFixed(6)))},Cesium.ScreenSpaceEventType.LEFT_CLICK);
+/* 起動 */
+api('/api/config').then(cfg=>{CFG=cfg;H_OFF=Number(qs.get('h')||cfg.heightOffset);$('hr').value=H_OFF;$('hv').textContent=H_OFF;
+ viewer.camera.setView({destination:Cesium.Cartesian3.fromDegrees(cfg.start[0],cfg.start[1]-.004,500),orientation:{heading:0,pitch:Cesium.Math.toRadians(-35)}});
+ cfg.tilesets.forEach(ts=>Cesium.Cesium3DTileset.fromUrl(ts.url,{maximumScreenSpaceError:12}).then(t=>{tileset=t;scene.primitives.add(t);
+  t.style=new Cesium.Cesium3DTileStyle({color:{conditions:[["${feature['bldg:measuredHeight']} > 100","color('#35508a')"],["${feature['bldg:measuredHeight']} > 40","color('#2b4070')"],["true","color('#24324f')"]]}});applyH()})
+  .catch(e=>{tileErr='PLATEAUの3D建物を読み込めませんでした（'+(e&&(e.message||e.statusCode)||'通信エラー')+'）';setMsg(tileErr)}));
+ route(cfg.start,cfg.goal)}).catch(e=>setMsg('サーバーに接続できません：'+e.message));
+window.__nav={S,get R(){return R},viewer};
+}
+</script>
+</body>
+</html>
