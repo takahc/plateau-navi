@@ -1,13 +1,12 @@
-// 経路・信号・駐車場の処理（Cloudflare Workers / 依存なし）
-const UA = 'plateau-navi-prototype/0.1';
+// 経路・信号・駐車場の処理（ブラウザから直接 OSRM / Overpass に問い合わせる）
 /* ---------- 幾何 ---------- */
 const R = 6371008.8, rad = d => d * Math.PI / 180;
-function dist([x1, y1], [x2, y2]) {
+export function dist([x1, y1], [x2, y2]) {
   const dx = rad(x2 - x1) * Math.cos(rad((y1 + y2) / 2)), dy = rad(y2 - y1);
   return Math.hypot(dx, dy) * R;
 }
 // 点をポリラインに投影し、{d: 線からの距離, s: 始点からの距離} を返す
-function project(pt, coords, cum) {
+export function project(pt, coords, cum) {
   let best = { d: Infinity, s: 0 };
   const k = Math.cos(rad(pt[1])) * R * Math.PI / 180, m = R * Math.PI / 180;
   for (let i = 1; i < coords.length; i++) {
@@ -29,7 +28,7 @@ export const parseLL = s => {
 
 /* ---------- 上流 ---------- */
 export async function getJSON(url, init = {}) {
-  const r = await fetch(url, { ...init, headers: { 'User-Agent': UA, ...(init.headers || {}) }, signal: AbortSignal.timeout(20_000) });
+  const r = await fetch(url, { ...init, headers: { ...(init.headers || {}) }, signal: AbortSignal.timeout(20_000) });
   if (!r.ok) throw new Error(`${new URL(url).host} ${r.status}`);
   return r.json();
 }
