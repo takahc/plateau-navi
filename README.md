@@ -4,7 +4,7 @@ PLATEAU の3D都市モデル（新宿区 LOD2）を CesiumJS で表示し、そ�
 
 ## できること
 
-- PLATEAU の3D建物（新宿区）を、地図（OSM）の上に表示
+- PLATEAU の3D建物（新宿区）を、地理院タイルの上に表示
 - OSRM で経路を引き、曲がる地点・残り距離・到着予定を案内
 - 交差点の車線矢印（OSM に `turn:lanes` がある場所だけ）
 - ルート沿いの信号（位置は OSM の実データ。**待ち時間は模擬**）
@@ -29,7 +29,7 @@ Settings → Pages → Source を「Deploy from a branch」、Branch を `main` 
 ## データの出どころ
 
 - 3D建物: 国土交通省 PLATEAU（新宿区 2023, LOD2）
-- 地図: © OpenStreetMap contributors © CARTO
+- 地図: 国土地理院 地理院タイル（淡色地図、APIキー不要）
 - 経路: OSRM 公開デモサーバ（試用向け。本格的に使うときは自前の OSRM を立てて `index.html` の `ENV.OSRM_URL` を差し替える）
 - 信号と駐車場の位置: OpenStreetMap（Overpass API）
 

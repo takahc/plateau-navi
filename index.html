@@ -6,7 +6,7 @@
 <title>PLATEAU立体ナビ</title>
 <!--
   PLATEAU 3D都市モデル + OSRM 経路 + OSM 信号・駐車場 による立体ナビ試作（静的ページ。GitHub Pages で配信）。
-  3D建物: 国土交通省 PLATEAU / 地図: © OpenStreetMap contributors © CARTO / 経路: OSRM / 信号・駐車場の位置: OpenStreetMap
+  3D建物: 国土交通省 PLATEAU / 地図: 国土地理院（地理院タイル・淡色地図） / 経路: OSRM / 信号・駐車場の位置: OpenStreetMap
   信号の待ち時間と駐車場の空き台数は模擬値です。
 -->
 <link href="https://cdn.jsdelivr.net/npm/cesium@1.146.0/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
@@ -69,7 +69,7 @@ function glyph(t,col){let m=false;if(t==='L'||t==='SL'){m=true;t=t==='L'?'R':'SR
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const modJ={'uturn':'Uターン','sharp right':'右折（鋭角）','right':'右折','slight right':'斜め右','straight':'直進','slight left':'斜め左','left':'左折','sharp left':'左折（鋭角）'};
 /* Cesium */
-const viewer=new Cesium.Viewer('cz',{baseLayer:new Cesium.ImageryLayer(new Cesium.UrlTemplateImageryProvider({url:'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',subdomains:'abcd',maximumLevel:19,credit:'© OpenStreetMap contributors © CARTO'})),
+const viewer=new Cesium.Viewer('cz',{baseLayer:new Cesium.ImageryLayer(new Cesium.UrlTemplateImageryProvider({url:'https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png',minimumLevel:2,maximumLevel:18,credit:'出典：国土地理院（地理院タイル）'}),{brightness:.32,contrast:1.35,saturation:.2,gamma:1.1}),
  baseLayerPicker:false,geocoder:false,homeButton:false,sceneModePicker:false,navigationHelpButton:false,animation:false,timeline:false,fullscreenButton:false,infoBox:false,selectionIndicator:false,terrainProvider:new Cesium.EllipsoidTerrainProvider()});
 const scene=viewer.scene;scene.globe.baseColor=Cesium.Color.fromCssColorString('#0b1220');scene.skyAtmosphere.show=false;scene.fog.enabled=true;scene.fog.density=6e-4;
 scene.backgroundColor=Cesium.Color.fromCssColorString('#0b1220');scene.skyBox.show=false;scene.sun.show=false;scene.moon.show=false;
