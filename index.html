@@ -72,18 +72,23 @@ const modJ={'uturn':'Uターン','sharp right':'右折（鋭角）','right':'右
 const viewer=new Cesium.Viewer('cz',{baseLayer:new Cesium.ImageryLayer(new Cesium.UrlTemplateImageryProvider({url:'https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png',minimumLevel:2,maximumLevel:18,credit:'出典：国土地理院（地理院タイル）'}),{brightness:.32,contrast:1.35,saturation:.2,gamma:1.1}),
  baseLayerPicker:false,geocoder:false,homeButton:false,sceneModePicker:false,navigationHelpButton:false,animation:false,timeline:false,fullscreenButton:false,infoBox:false,selectionIndicator:false,terrainProvider:new Cesium.EllipsoidTerrainProvider()});
 const scene=viewer.scene;scene.globe.baseColor=Cesium.Color.fromCssColorString('#0b1220');scene.skyAtmosphere.show=false;scene.fog.enabled=true;scene.fog.density=6e-4;
+scene.globe.maximumScreenSpaceError=3;scene.globe.tileCacheSize=200;scene.globe.preloadSiblings=false;scene.globe.preloadAncestors=false;
+viewer.camera.frustum.far=3500;scene.fog.density=1.2e-3;scene.fog.screenSpaceErrorFactor=4;
 scene.backgroundColor=Cesium.Color.fromCssColorString('#0b1220');scene.skyBox.show=false;scene.sun.show=false;scene.moon.show=false;
 const CONFIG={start:[139.6917,35.6896],goal:[139.7046,35.6905]};
 const ENV={OSRM_URL:'https://router.project-osrm.org',OVERPASS_URL:'https://overpass-api.de/api/interpreter'};
 const RC=new Map();
 let CFG=null,tileErr='';
+const _dc={};const T=(id,v)=>{v=String(v);if(_dc[id]!==v){_dc[id]=v;$(id).textContent=v}},HT=(id,v)=>{if(_dc['h'+id]!==v){_dc['h'+id]=v;$(id).innerHTML=v}},CL=(id,v)=>{if(_dc['c'+id]!==v){_dc['c'+id]=v;$(id).className=v}};
 const setMsg=t=>$('msg').textContent=t;
 /* 状態 */
 let R=null;const S={s:0,v:0,t:0,rate:1,play:true,follow:true,ch:null,passed:new Set()};
 const T0=Date.now()/1000;
 function cumul(coords,hs){const c3=coords.map(([x,y],i)=>Cesium.Cartesian3.fromDegrees(x,y,(hs?hs[i]:0)+1.0)),d=[0];for(let i=1;i<c3.length;i++)d.push(d[i-1]+Cesium.Cartesian3.distance(c3[i-1],c3[i]));return{c3,d}}
-function posAt(s){const{c3,d}=R;let i=d.findIndex(v=>v>s);if(i<0)i=d.length-1;if(i===0)i=1;const t=Math.min(1,Math.max(0,(s-d[i-1])/((d[i]-d[i-1])||1)));
- const p=Cesium.Cartesian3.lerp(c3[i-1],c3[i],t,new Cesium.Cartesian3());const a=Cesium.Cartographic.fromCartesian(c3[i-1]),b=Cesium.Cartographic.fromCartesian(c3[i]);
+const _p=new Cesium.Cartesian3(),_ca=new Cesium.Cartographic(),_cb=new Cesium.Cartographic();
+function posAt(s,out){const{c3,d}=R;let lo=1,hi=d.length-1;while(lo<hi){const m=(lo+hi)>>1;if(d[m]>s)hi=m;else lo=m+1}const i=Math.max(1,lo);
+ const t=Math.min(1,Math.max(0,(s-d[i-1])/((d[i]-d[i-1])||1)));const p=Cesium.Cartesian3.lerp(c3[i-1],c3[i],t,out||new Cesium.Cartesian3());
+ const a=Cesium.Cartographic.fromCartesian(c3[i-1],undefined,_ca),b=Cesium.Cartographic.fromCartesian(c3[i],undefined,_cb);
  return{p,hd:Math.atan2((b.longitude-a.longitude)*Math.cos(a.latitude),b.latitude-a.latitude),i}}
 function phase(g,t){const u=((t+g.offset)%g.cycle+g.cycle)%g.cycle;return u<g.green?['g',g.green-u]:u<g.green+g.yellow?['y',g.green+g.yellow-u]:['r',g.cycle-u]}
 const simT=()=>T0+S.t;
@@ -103,22 +108,27 @@ let PK=null;
 async function loadParking(to){PK=null;try{const list=await parkingNear(ENV,to[0],to[1]);PK=list[0]||null}catch(e){PK=null}
  $('park').innerHTML=PK?`<b>${esc(PK.name)}</b>目的地から${esc(PK.dist)}m${PK.capacity?`・${esc(PK.capacity)}台収容`:''}<br><em>${PK.free!=null?`空き ${esc(PK.free)}台（模擬）`:'空き情報なし'}</em>`:''}
 let ents=[];
-function draw(){ents.forEach(e=>viewer.entities.remove(e));ents=[];
- ents.push(viewer.entities.add({polyline:{positions:R.c3,width:11,material:new Cesium.PolylineGlowMaterialProperty({glowPower:.25,color:Cesium.Color.fromCssColorString('#22e3b0')})}}));
- ents.push(viewer.entities.add({polyline:{positions:new Cesium.CallbackProperty(()=>{const{p,i}=posAt(S.s);return R.c3.slice(0,i).concat([p])},false),width:11,material:Cesium.Color.fromCssColorString('#6b7588').withAlpha(.9)}}));
+/* 描画はエンティティではなくプリミティブで（毎フレームの作り直しを避ける） */
+const lines=scene.primitives.add(new Cesium.PolylineCollection()),pts=scene.primitives.add(new Cesium.PointPrimitiveCollection());
+const SC={g:Cesium.Color.fromCssColorString('#22e3b0'),y:Cesium.Color.fromCssColorString('#ffc53d'),r:Cesium.Color.fromCssColorString('#ff3d3d')};
+let trail=null,trailI=-1,trailT=0;
+function draw(){ents.forEach(e=>viewer.entities.remove(e));ents=[];lines.removeAll();pts.removeAll();trail=null;trailI=-1;
+ lines.add({positions:R.c3,width:11,material:Cesium.Material.fromType('PolylineGlow',{glowPower:.25,color:SC.g})});
+ trail=lines.add({positions:[R.c3[0],R.c3[0]],width:11,material:Cesium.Material.fromType('Color',{color:Cesium.Color.fromCssColorString('#6b7588').withAlpha(.9)})});
  ents.push(viewer.entities.add({position:R.c3[R.c3.length-1],billboard:{image:pin('G','#3b8cff'),verticalOrigin:Cesium.VerticalOrigin.BOTTOM,disableDepthTestDistance:Number.POSITIVE_INFINITY}}));
- R.sig.forEach(g=>ents.push(viewer.entities.add({position:Cesium.Cartesian3.fromDegrees(g.lng,g.lat,8),point:{pixelSize:12,outlineWidth:2,outlineColor:Cesium.Color.WHITE,disableDepthTestDistance:Number.POSITIVE_INFINITY,
-  color:new Cesium.CallbackProperty(()=>Cesium.Color.fromCssColorString({g:'#22e3b0',y:'#ffc53d',r:'#ff3d3d'}[phase(g,simT())[0]]),false)}})))}
+ R.sig.forEach(g=>{g.pt=pts.add({position:Cesium.Cartesian3.fromDegrees(g.lng,g.lat,8),pixelSize:12,outlineWidth:2,outlineColor:Cesium.Color.WHITE,disableDepthTestDistance:Number.POSITIVE_INFINITY,color:SC.g});g.ph=''})}
+function updTrail(now,p,i){if(!trail)return;if(i!==trailI||now-trailT>250){trailI=i;trailT=now;trail.positions=R.c3.slice(0,i).concat([Cesium.Cartesian3.clone(p)])}}
 function pin(t,col){const c=document.createElement('canvas');c.width=40;c.height=52;const x=c.getContext('2d');x.fillStyle=col;x.beginPath();x.arc(20,20,18,0,Math.PI*2);x.fill();x.beginPath();x.moveTo(8,30);x.lineTo(20,52);x.lineTo(32,30);x.fill();x.fillStyle='#fff';x.font='bold 22px sans-serif';x.textAlign='center';x.fillText(t,20,28);return c}
 /* 自車 */
-viewer.entities.add({position:new Cesium.CallbackProperty(()=>R?posAt(S.s).p:G.fix?Cesium.Cartesian3.fromDegrees(G.fix.pt[0],G.fix.pt[1],1.5):Cesium.Cartesian3.fromDegrees(139.6917,35.6896,1.5),false),
- orientation:new Cesium.CallbackProperty(()=>{if(!R)return undefined;const{p,hd}=posAt(S.s);return Cesium.Transforms.headingPitchRollQuaternion(p,new Cesium.HeadingPitchRoll(hd-Math.PI/2,0,0))},false),
- box:{dimensions:new Cesium.Cartesian3(4.6,2,1.6),material:Cesium.Color.WHITE}});
+const car=scene.primitives.add(new Cesium.Primitive({geometryInstances:new Cesium.GeometryInstance({geometry:Cesium.BoxGeometry.fromDimensions({dimensions:new Cesium.Cartesian3(4.6,2,1.6),vertexFormat:Cesium.PerInstanceColorAppearance.VERTEX_FORMAT}),
+ attributes:{color:Cesium.ColorGeometryInstanceAttribute.fromColor(Cesium.Color.WHITE)}}),appearance:new Cesium.PerInstanceColorAppearance({closed:true}),asynchronous:false}));
+const _hpr=new Cesium.HeadingPitchRoll(),_cp=new Cesium.Cartesian3();
+function placeCar(p,hd){_hpr.heading=hd-Math.PI/2;Cesium.Transforms.headingPitchRollToFixedFrame(p,_hpr,Cesium.Ellipsoid.WGS84,Cesium.Transforms.eastNorthUpToFixedFrame,car.modelMatrix)}
 /* ループ */
 const fmtD=d=>d>=1000?[(d/1000).toFixed(1),'km']:[String(d>=100?Math.round(d/10)*10:Math.max(0,Math.round(d))),'m'];
 let last=performance.now(),lk='';
 viewer.clock.onTick.addEventListener(()=>{const now=performance.now(),dtr=Math.min(.1,(now-last)/1000),dt=dtr*S.rate;last=now;
- if(!R){$('etamain').textContent='-';$('etasub').textContent='目的地未設定';$('sig').className='num';$('park').classList.remove('on');if(G.on&&G.fix){$('kmh').textContent=Math.round(Math.max(0,G.fix.spd||0)*3.6);if(S.follow)viewer.camera.lookAt(Cesium.Cartesian3.fromDegrees(G.fix.pt[0],G.fix.pt[1],1.5),new Cesium.HeadingPitchRange(Cesium.Math.toRadians(G.fix.hd||0),Cesium.Math.toRadians(-35),220))}return}
+ if(!R){T('etamain','-');T('etasub','目的地未設定');CL('sig','num');$('park').classList.remove('on');if(G.on&&G.fix){Cesium.Cartesian3.fromDegrees(G.fix.pt[0],G.fix.pt[1],1.0,undefined,_cp);placeCar(_cp,Cesium.Math.toRadians(G.fix.hd||0));T('kmh',Math.round(Math.max(0,G.fix.spd||0)*3.6));if(S.follow)viewer.camera.lookAt(Cesium.Cartesian3.fromDegrees(G.fix.pt[0],G.fix.pt[1],1.5),new Cesium.HeadingPitchRange(Cesium.Math.toRadians(G.fix.hd||0),Cesium.Math.toRadians(-35),220))}return}
  const mn=R.man.find(m=>m.s>S.s-3)||R.man.at(-1),dist=Math.max(0,mn.s-S.s);
  if(G.on){S.t+=dtr;if(G.target!=null)S.s=Math.max(0,Math.min(R.len,S.s+(G.target-S.s)*Math.min(1,dtr*2)))}
  else if(S.play){S.t+=dt;const b=2.2;let va=40/3.6;if(mn.t!=='S'&&mn.t!=='G')va=Math.min(va,Math.sqrt(4.5**2+2*b*Math.max(0,dist-8)));va=Math.min(va,Math.sqrt(2*b*Math.max(0,R.len-S.s-1)));
@@ -126,19 +136,21 @@ viewer.clock.onTick.addEventListener(()=>{const now=performance.now(),dtr=Math.m
    if(ph==='g'){g.hold=false;if(d<2)S.passed.add(g);break}
    if(g.hold||d>S.v*S.v/(2*3.6)){g.hold=true;va=Math.min(va,Math.sqrt(2*b*Math.max(0,d)));break}S.passed.add(g);break}
   S.v=S.v<va?Math.min(va,S.v+2*dt):Math.max(va,S.v-5*dt);S.s=Math.min(R.len,S.s+S.v*dt)}
- const[dv,du]=fmtD(dist);$('tdist').textContent=dv;$('tunit').textContent=du;
- $('ticon').innerHTML=glyph(mn.t,mn.t==='G'?'#3b8cff':'#22e3b0');
- $('troad').textContent=mn.t==='G'?'目的地':(mn.name||'（名称なし）');$('sub').textContent=mn.t==='G'?'':(modJ[mn.modifier]||'');
+ const cur=posAt(S.s,_cp);placeCar(cur.p,cur.hd);updTrail(now,cur.p,cur.i);
+ for(const g of R.sig){const ph=phase(g,simT())[0];if(g.ph!==ph){g.ph=ph;g.pt.color=SC[ph]}}
+ const[dv,du]=fmtD(dist);T('tdist',dv);T('tunit',du);
+ HT('ticon',glyph(mn.t,mn.t==='G'?'#3b8cff':'#22e3b0'));
+ T('troad',mn.t==='G'?'目的地':(mn.name||'（名称なし）'));T('sub',mn.t==='G'?'':(modJ[mn.modifier]||''));
  const key=String(R.man.indexOf(mn));if(key!==lk){lk=key;$('lanes').innerHTML=mn.lanes&&mn.lanes.length>1?mn.lanes.map(l=>`<div>${glyph(l.t,l.ok?'#fff':'#566176')}</div>`).join(''):''}
- $('kmh').textContent=Math.round(S.v*3.6);
- const ns=R.sig.find(g=>g.stop>S.s-1),sg=$('sig');
- if(ns&&ns.stop-S.s<300){const[ph,r]=phase(ns,simT());sg.className='num on '+ph;sg.innerHTML=`${String(Math.ceil(r)).padStart(2,'0')}<small>${Math.max(0,Math.round(ns.stop-S.s))}m先の信号（模擬）</small>`}else sg.className='num';
+ T('kmh',Math.round(S.v*3.6));
+ const ns=R.sig.find(g=>g.stop>S.s-1);
+ if(ns&&ns.stop-S.s<300){const[ph,r]=phase(ns,simT());CL('sig','num on '+ph);HT('sig',`${String(Math.ceil(r)).padStart(2,'0')}<small>${Math.max(0,Math.round(ns.stop-S.s))}m先の信号（模擬）</small>`)}else CL('sig','num');
  const rem=R.len-S.s,sec=rem/R.len*R.dur,eta=new Date(Date.now()+sec*1000);
- $('etamain').textContent=`${Math.max(1,Math.ceil(sec/60))}分 ${fmtD(rem).join('')} · 信号${R.sig.filter(g=>g.s>S.s).length}`;
- $('etasub').textContent=`${String(eta.getHours()).padStart(2,'0')}:${String(eta.getMinutes()).padStart(2,'0')} 到着予定`;
+ T('etamain',`${Math.max(1,Math.ceil(sec/60))}分 ${fmtD(rem).join('')} · 信号${R.sig.filter(g=>g.s>S.s).length}`);
+ T('etasub',`${String(eta.getHours()).padStart(2,'0')}:${String(eta.getMinutes()).padStart(2,'0')} 到着予定`);
  $('park').classList.toggle('on',!!PK&&rem<700);
  if(G.on&&rem<25&&!G.arrived){G.arrived=true;setMsg('目的地に到着しました')}
- if(S.follow){const{p,hd}=posAt(S.s);if(S.ch===null)S.ch=hd;let d=hd-S.ch;d=Math.atan2(Math.sin(d),Math.cos(d));S.ch+=d*Math.min(1,dtr*2.5);
+ if(S.follow){const{p,hd}=cur;if(S.ch===null)S.ch=hd;let d=hd-S.ch;d=Math.atan2(Math.sin(d),Math.cos(d));S.ch+=d*Math.min(1,dtr*2.5);
   const near=dist<150&&mn.t!=='S'&&mn.t!=='G';viewer.camera.lookAt(p,new Cesium.HeadingPitchRange(S.ch,Cesium.Math.toRadians(near?-32:-26),near?70:95))}});
 /* 操作 */
 $('bcam').onclick=e=>{S.follow=!S.follow;e.currentTarget.textContent=S.follow?'追従':'自由';if(!S.follow)viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY)};
@@ -150,19 +162,21 @@ new Cesium.ScreenSpaceEventHandler(scene.canvas).setInputAction(ev=>{const c=vie
  if(G.on&&!G.fix){setMsg('現在地の取得を待っています');return}
  const q=R?Cesium.Cartographic.fromCartesian(posAt(S.s).p):null,from=G.on?G.fix.pt:q?[Cesium.Math.toDegrees(q.longitude),Cesium.Math.toDegrees(q.latitude)]:CFG.start;G.arrived=false;
  GOAL=[Cesium.Math.toDegrees(g.longitude),Cesium.Math.toDegrees(g.latitude)];route(from.map(v=>+v.toFixed(6)),GOAL.map(v=>+v.toFixed(6)))},Cesium.ScreenSpaceEventType.LEFT_CLICK);
+/* 描画速度の表示（遅いときの切り分け用） */
+let _fn=0,_ft=performance.now(),roadTxt='';scene.postRender.addEventListener(()=>{_fn++;const n=performance.now();if(n-_ft>1000){T('rd',(roadTxt?roadTxt+' · ':'')+Math.round(_fn*1000/(n-_ft))+'fps');_fn=0;_ft=n}});
 /* 立体道路（高さは推定） */
 let roadPrims=[],roadSeq=0,roadAt=null;
-async function loadRoads(coords,r,forRoute){const my=++roadSeq;$('rd').textContent='道路を立体化中…';
+async function loadRoads(coords,r,forRoute){const my=++roadSeq;roadTxt='道路を立体化中…';
  try{const ways=await fetchRoads(ENV,coords,r);if(my!==roadSeq)return;
   const{nodeH,G:geo,laneOff}=buildRoads(ways);roadPrims.forEach(p=>scene.primitives.remove(p));roadPrims=roadPrimitives(geo);roadPrims.forEach(p=>scene.primitives.add(p));
   if(forRoute&&R&&R.coords===coords){const{hs,shifted}=routeHeights(coords,ways,nodeH,laneOff);const c=cumul(shifted,hs);R.c3=c.c3;R.d=c.d;R.len=c.d.at(-1);draw()}
-  const el=ways.filter(w=>w.hs&&w.hs.some(h=>h>2)).length;$('rd').textContent=`道路 ${ways.length}本（うち高架 ${el}本）・高さは推定`;
- }catch(e){if(my===roadSeq)$('rd').textContent='道路データ（OSM）を取得できませんでした'}}
+  const el=ways.filter(w=>w.hs&&w.hs.some(h=>h>2)).length;roadTxt=`道路 ${ways.length}本（高架 ${el}本）・高さは推定`;
+ }catch(e){if(my===roadSeq)roadTxt='道路データ（OSM）を取得できませんでした'}}
 /* スマホGPS */
 const G={on:false,id:null,fix:null,off:0,lastRe:0,lock:null,target:null,arrived:false};
 function gpsStart(){if(!navigator.geolocation){setMsg('この端末では位置情報が使えません');return}
  G.on=true;$('bgps').setAttribute('aria-pressed','true');S.follow=true;$('bcam').textContent='追従';
- R=null;ents.forEach(e=>viewer.entities.remove(e));ents=[];GOAL=null;PK=null;$('lanes').innerHTML='';$('sig').className='num';
+ R=null;ents.forEach(e=>viewer.entities.remove(e));ents=[];lines.removeAll();pts.removeAll();trail=null;GOAL=null;PK=null;$('lanes').innerHTML='';$('sig').className='num';
  $('troad').textContent='現在地を取得中…';$('tdist').textContent='--';setMsg('位置情報の利用を許可してください');
  G.id=navigator.geolocation.watchPosition(onFix,err=>{if(err.code===1){setMsg('位置情報の利用が許可されていません（ブラウザの設定で許可してください）');gpsStop()}else setMsg('GPSの電波を待っています…')},{enableHighAccuracy:true,maximumAge:1000,timeout:20000});
  try{navigator.wakeLock&&navigator.wakeLock.request('screen').then(l=>G.lock=l).catch(()=>{})}catch(e){}}
